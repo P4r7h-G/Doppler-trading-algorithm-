@@ -24,15 +24,36 @@ PRICE_ALIASES = {
     "volume": ["Volume", "volume"],
     "industry": ["Industry_Tag", "Industry", "industry", "Sector", "sector"],
     "country": ["Country", "country"],
+    "brand": ["Brand_Name", "Brand", "brand", "brand_name"],
 }
 EVENT_ALIASES = {
     "ticker": ["Ticker", "ticker", "Symbol", "symbol", "Company_Ticker"],
+    "company": ["Related_Company", "related_company", "Company", "company"],
     "date": ["Date", "date", "Event_Date", "event_date", "Announcement_Date", "announcement_date"],
-    "event_type": ["Event_Type", "event_type", "Event", "event", "Type", "type", "Category", "category"],
+    "event_type": ["Market_Event", "market_event", "Event_Type", "event_type", "Event", "event",
+                   "Type", "type", "Category", "category"],
     "session": ["Session", "session", "Time", "time", "Timing", "timing", "Hour"],
     "event_id": ["Event_ID", "event_id", "ID", "id"],
-    "source_url": ["Source", "source", "URL", "url", "Source_URL", "source_url"],
+    "source_url": ["News_Url", "News_URL", "news_url", "URL", "url", "Source_URL", "source_url"],
+    "publisher": ["Source", "source"],
 }
+# News-file spellings that do not normalize to the price file's brand.
+# Targets are normalized brand keys, not tickers. A name still missing from the
+# price file is rejected; these aliases never invent a ticker.
+COMPANY_ALIASES = {
+    "jp morgan chase": "jpmorgan chase",
+    "jpmorgan chase": "jpmorgan chase",
+    "exxonmobil": "exxon mobil",
+    "samsung electronics": "samsung",
+    "tata motors": "tata motors",
+    "reliance industries": "reliance",
+    "goldman sachs": "goldman sachs",
+    "apple": "apple",
+    "microsoft": "microsoft",
+    "tesla": "tesla",
+    "boeing": "boeing",
+}
+LEGAL_SUFFIXES = {"inc", "incorporated", "corp", "corporation", "ltd", "limited", "plc", "co", "company"}
 SESSION_WORDS = {
     "before_open": ("bmo", "before market open", "before open", "pre-market", "premarket", "pre market",
                     "before_open"),
@@ -99,6 +120,7 @@ def convert_world_prices(path: Path, source: str, adjustment: str,
         p[k] = pd.to_numeric(raw[cols[k]].astype("string").str.replace(r"[$,]", "", regex=True), errors="coerce")
     p["industry"] = raw[cols["industry"]] if cols["industry"] else ""
     p["country"] = raw[cols["country"]] if cols["country"] else ""
+    p["brand"] = raw[cols["brand"]] if cols["brand"] else ""
 
     reasons = pd.Series("", index=p.index, dtype=object)
     reasons[p["ticker"].isna() | p["ticker"].eq("")] = "missing_ticker"
@@ -139,8 +161,9 @@ def convert_world_prices(path: Path, source: str, adjustment: str,
     prices = validate_prices(good[PRICE_COLUMNS])
 
     meta = (good.assign(industry=good["industry"].astype("string").str.strip(),
-                        country=good["country"].astype("string").str.strip())
-            .groupby("ticker")[["industry", "country"]]
+                        country=good["country"].astype("string").str.strip(),
+                        brand=good["brand"].astype("string").str.strip())
+            .groupby("ticker")[["industry", "country", "brand"]]
             .agg(lambda s: s.dropna().mode().iloc[0] if not s.dropna().empty else "")
             .reset_index())
     tickers = validate_tickers(meta)
@@ -150,6 +173,46 @@ def convert_world_prices(path: Path, source: str, adjustment: str,
                "first_date": str(prices["date"].min().date()), "last_date": str(prices["date"].max().date()),
                "columns_used": {k: v for k, v in cols.items() if v}}
     return prices, tickers, rejected, summary
+
+
+def normalize_name(value: object) -> str:
+    """Lowercase, strip punctuation, and drop a trailing legal suffix."""
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        text = ""
+    else:
+        text = str(value).lower()
+    parts = "".join(ch if ch.isalnum() else " " for ch in text).split()
+    while parts and parts[-1] in LEGAL_SUFFIXES:
+        parts.pop()
+    return " ".join(parts)
+
+
+def brand_index(tickers: pd.DataFrame) -> dict[str, str]:
+    """Map a normalized brand to one ticker. Two brands with the same key is an error."""
+    if "brand" not in tickers.columns:
+        raise ValueError("matching company names needs a brand column from the price file")
+    keys = tickers["brand"].map(normalize_name)
+    usable = keys.ne("")
+    duplicated = keys[usable].duplicated(keep=False)
+    if duplicated.any():
+        clashes = sorted(set(keys[usable][duplicated]))
+        raise ValueError(f"brand names are not unique after normalization: {clashes}")
+    return dict(zip(keys[usable], tickers.loc[usable, "ticker"]))
+
+
+def resolve_company(name: object, brands: dict[str, str]) -> tuple[str, str]:
+    key = normalize_name(name)
+    if not key:
+        return "", "missing_company"
+    ticker = brands.get(key) or brands.get(COMPANY_ALIASES.get(key, ""))
+    if not ticker:
+        return "", "company_not_in_price_file"
+    return str(ticker), ""
+
+
+def _http_url(values: pd.Series) -> pd.Series:
+    text = values.astype("string").fillna("").str.strip()
+    return text.where(text.str.lower().str.startswith(("http://", "https://")), "")
 
 
 def _session(value: object) -> str:
@@ -169,25 +232,33 @@ def _slug(value: object) -> str:
 
 
 def convert_market_events(path: Path, all_tickers: list[str] | None = None,
-                          mapping: dict[str, str] | None = None) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+                          mapping: dict[str, str] | None = None,
+                          brands: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     """Return canonical events, rejected rows and a summary.
 
-    A file without a ticker column describes market-wide events; pass ``all_tickers``
-    to attach each one to every ticker (event IDs get a ``|TICKER`` suffix).
+    A ticker column is used as written. ``Related_Company`` (or ``Company``) is matched
+    to price-file brand names and is never applied to every ticker. A file with neither
+    column is market-wide: pass ``all_tickers`` to attach each event to every ticker.
     """
     mapping = mapping or {}
     raw = pd.read_csv(path, dtype=str)
     cols = {k: _pick(raw.columns, v, mapping.get(k)) for k, v in EVENT_ALIASES.items()}
     if cols["date"] is None:
         raise ValueError(f"event file has no date column; pass a column mapping. Columns: {list(raw.columns)}")
-    market_wide = cols["ticker"] is None
+    named = cols["ticker"] is None and cols["company"] is not None
+    market_wide = cols["ticker"] is None and cols["company"] is None
     if market_wide and not all_tickers:
-        raise ValueError("event file has no ticker column; it can only be applied to all tickers in the price file")
+        raise ValueError("event file has no ticker or company column; it can only be applied to all tickers in the price file")
+    if named and brands is None:
+        raise ValueError("company names need the brand column produced from the price file")
+    names = brand_index(brands) if named else {}
     e = pd.DataFrame({"source_row": np.arange(len(raw)) + 2, "date": _any_date(raw[cols["date"]])})
     e["event_type"] = raw[cols["event_type"]].map(_slug) if cols["event_type"] else "market_event"
     e["session"] = raw[cols["session"]].map(_session) if cols["session"] else "unknown"
-    e["source_url"] = raw[cols["source_url"]].fillna("") if cols["source_url"] else ""
-    e["source_url"] = e["source_url"].where(e["source_url"].astype(str).str.len() > 0, f"kaggle:{Path(path).name}")
+    urls = _http_url(raw[cols["source_url"]]) if cols["source_url"] else pd.Series("", index=raw.index)
+    if cols["publisher"] is not None:
+        urls = urls.where(urls.ne(""), _http_url(raw[cols["publisher"]]))
+    e["source_url"] = urls.where(urls.ne(""), f"kaggle:{Path(path).name}")
     base_id = (raw[cols["event_id"]].astype("string").str.strip() if cols["event_id"]
                else pd.Series([f"KAGGLE-{r}" for r in e["source_row"]], index=raw.index))
     e["event_id"] = base_id
@@ -195,11 +266,21 @@ def convert_market_events(path: Path, all_tickers: list[str] | None = None,
     reasons[e["date"].isna()] = "unparseable_date"
     if market_wide:
         e["ticker"] = None
+    elif named:
+        resolved = [resolve_company(name, names) for name in raw[cols["company"]]]
+        e["ticker"] = [ticker for ticker, _ in resolved]
+        for i, (_, reason) in enumerate(resolved):
+            if reason and reasons.iloc[i] == "":
+                reasons.iloc[i] = reason
     else:
         e["ticker"] = raw[cols["ticker"]].astype("string").str.strip().str.upper()
         reasons[(reasons == "") & (e["ticker"].isna() | e["ticker"].eq(""))] = "missing_ticker"
         if all_tickers is not None:
             reasons[(reasons == "") & ~e["ticker"].isin(all_tickers)] = "ticker_not_in_price_file"
+    if not market_wide:
+        # Several headlines on one day share one as-of close and one target window.
+        day = e["ticker"].astype(str) + "|" + e["date"].dt.strftime("%Y-%m-%d")
+        reasons[(reasons == "") & day.duplicated(keep="first")] = "same_company_date"
     reasons[(reasons == "") & e["event_id"].duplicated(keep="first")] = "duplicate_event_id"
 
     keep = reasons == ""
@@ -207,6 +288,9 @@ def convert_market_events(path: Path, all_tickers: list[str] | None = None,
     rejected.insert(0, "reason", reasons[~keep].to_numpy())
     rejected.insert(0, "source_row", e.loc[~keep, "source_row"].to_numpy())
     good = e.loc[keep].copy()
+    if good.empty:
+        counts = reasons[reasons.ne("")].value_counts().to_dict()
+        raise ValueError(f"no events converted; reasons {counts}")
     if market_wide:
         good = good.drop(columns="ticker").merge(pd.DataFrame({"ticker": sorted(all_tickers)}), how="cross")
         good["event_id"] = good["event_id"] + "|" + good["ticker"]
@@ -214,11 +298,19 @@ def convert_market_events(path: Path, all_tickers: list[str] | None = None,
     good["verified_at"] = ""
     good["confidence"] = "reported"
     events = validate_events(good[EVENT_COLUMNS])
+    matched = {}
+    if named:
+        companies = raw.loc[good.index, cols["company"]].astype("string").str.strip()
+        matched = dict(zip(companies, good["ticker"].astype(str)))
     summary = {"input_rows": len(raw), "event_rows": len(events), "rejected_rows": len(rejected),
                "rejected_by_reason": rejected["reason"].value_counts().to_dict(),
                "market_wide_expanded_to_all_tickers": market_wide,
+               "matched_by_company_name": named,
+               "company_ticker_matches": matched,
                "sessions": events["session"].value_counts().to_dict(),
                "event_types": events["event_type"].value_counts().to_dict(),
                "confidence": "reported (no advance-notice evidence in the source file)",
-               "columns_used": {k: v for k, v in cols.items() if v}}
+               "columns_used": {k: v for k, v in cols.items() if v},
+               "ignored_event_columns": ["Index_Change_Percent", "Trading_Volume", "Sentiment",
+                                         "Sector", "Impact_Level", "Market_Index", "Headline"]}
     return events, rejected, summary

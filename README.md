@@ -26,33 +26,54 @@ The synthetic data has six companies in two industries, with **planted** event r
 
 ## Using the Kaggle datasets
 
-The adapter targets the Kaggle *World Stock Prices* layout (`Date, Open, High, Low, Close, Volume, Brand_Name, Ticker, Industry_Tag, Country, ...`) and a 2024 market-event file.
+Prices are the Kaggle *World Stock Prices* file (`Date, Open, High, Low, Close, Volume, Brand_Name, Ticker, Industry_Tag, Country`). The news file used here is `financial_news_events.csv`: 3,024 rows for 10 company names, dated **2025-02-01 to 2025-08-14**, with columns `Date, Headline, Source, Market_Event, Market_Index, Index_Change_Percent, Trading_Volume, Sentiment, Sector, Impact_Level, Related_Company, News_Url`. There is no ticker and no session.
 
 ```bash
-doppler-research convert-kaggle --prices World-Stock-Prices-Dataset.csv --events market_events_2024.csv --source "Kaggle World Stock Prices + 2024 events; downloaded YYYY-MM-DD" --adjustment split_adjusted --output private_data/kaggle
-doppler-research run --prices private_data/kaggle/prices.csv --events private_data/kaggle/events.csv --tickers private_data/kaggle/tickers.csv --config my_config.json --output outputs/kaggle
+doppler-research convert-kaggle --prices data/sources/World-Stock-Prices-Dataset.csv --events data/news/financial_news_events.csv --source "Kaggle World Stock Prices + financial news events; downloaded YYYY-MM-DD" --adjustment split_adjusted --output private_data/kaggle
+doppler-research run --prices data/news/prices.csv --events data/news/events.csv --tickers data/news/tickers.csv --config config.kaggle.json --output outputs/kaggle
 doppler-research chain --run outputs/kaggle --ticker AAPL --horizon 2
 ```
 
-`my_config.json` is a copy of [`config.example.json`](config.example.json) with `"allow_reported_events": true`.
+`data/news/` is that news file already converted and limited to the four tickers that match the price file. `data/sources/World-Stock-Prices-Dataset.csv` is the Kaggle world-prices download (version 400).
+
+[`config.kaggle.json`](config.kaggle.json) is the example config with `allow_reported_events` set. The price file's history runs through 2025-07-03, so news after that date is skipped for lack of a target window.
 
 The converter:
 
 - **Prices**
-  - Keeps the exchange-local calendar date: `2024-01-02 00:00:00-05:00` becomes `2024-01-02`.
+  - Keeps the exchange-local calendar date: `2025-07-03 00:00:00-04:00` becomes `2025-07-03`.
   - Uppercases tickers.
-  - Writes `tickers.csv` with each ticker's `Industry_Tag` and `Country`.
+  - Writes `tickers.csv` with `Industry_Tag`, `Country`, and `Brand_Name` (`brand`).
+  - Keeps only tickers that received at least one converted event, with their full price history. The dropped count is `price_tickers_dropped_without_events`.
 - **Rejected price rows** go to `rejected_price_rows.csv` with a reason and source row number. Rejections cover unparseable values, non-positive prices, impossible OHLC ranges, and duplicate ticker-dates. An exact repeat is dropped; conflicting duplicates are both rejected.
 - **OHLC rounding repairs.** A high or low within one part per million of the open/close is a rounding artefact of adjusted prices. It is snapped to that value and counted in `conversion_manifest.json`.
 - **Events**
-  - Columns are recognized by common names (`Ticker`/`Symbol`, `Date`/`Event_Date`, `Event`/`Event_Type`/`Category`, `Time`/`Session`). Override them with `--event-columns date=MyDate,event_type=MyType`, and `--price-columns` works the same way.
-  - Timing words such as `AMC`/`BMO` map to `after_close`/`before_open`. Anything else becomes `unknown`.
-  - Event types are normalized to lowercase slugs.
-  - Events for tickers missing from the price file are rejected and listed.
-  - A file with **no ticker column** is treated as market-wide: each event is attached to every ticker in the price file, with IDs suffixed `|TICKER`.
-  - Every converted event is labelled `confidence=reported`. The Kaggle file does not show that its dates and sessions were known in advance, so the pipeline ignores these events unless `allow_reported_events` is true. The run manifest then records that the results are retrospective, not a prospective test.
+  - A `Ticker` or `Symbol` column is used as written. `Related_Company` is matched to `Brand_Name` (lowercase, punctuation removed, a trailing `Inc`/`Corp`/`Ltd`/`Company` dropped), with a fixed alias list for the spellings in this news file (`JP Morgan Chase` to `jpmorgan chase`, `ExxonMobil` to `exxon mobil`, and the other names). A name that matches no brand is rejected as `company_not_in_price_file`. It is not copied onto every ticker.
+  - Only Apple, Microsoft, JPMorgan, and Tesla in this news file are in the world-prices download. Samsung, ExxonMobil, Tata Motors, Boeing, Reliance, and Goldman Sachs are rejected.
+  - The first row for a ticker on a calendar date is kept. Later rows that day are `same_company_date`, because they share one as-of close and one target window.
+  - `Market_Event` becomes `event_type`. `News_Url` becomes `source_url` when it is an http(s) URL. The `Source` publisher name is used only when it is itself a URL.
+  - `Headline`, `Market_Index`, `Index_Change_Percent`, `Trading_Volume`, `Sentiment`, `Sector`, and `Impact_Level` are not model inputs. In this file they do not describe the tagged company: headlines, sectors, indexes, and URLs often refer to different things, and the index change is not the company's return.
+  - There is no session column, so `session` is `unknown` and the shortest horizon is 2 sessions.
+  - Override columns with `--event-columns company=Related_Company,event_type=Market_Event`, and `--price-columns` the same way.
+  - A file with neither a ticker nor a company column is market-wide: each event is attached to every ticker, with IDs suffixed `|TICKER`.
+  - Every converted event is labelled `confidence=reported`. Nothing in the file shows that the date was known before the as-of close, so the pipeline ignores these events unless `allow_reported_events` is true. The run manifest then records that the results are retrospective, not a prospective test.
 
 `--adjustment split_adjusted` is your attestation that all OHLC fields share one adjusted basis. Kaggle files built from Yahoo Finance are usually both split- and dividend-adjusted. Check the dataset description.
+
+## Reproduce the earnings tests
+
+`data/earnings/` is the walk-forward input: daily prices for the 54 world-prices tickers that appear in the Yahoo earnings calendar, the 3,561 matching earnings rows, and `tickers.csv`. Every event is `event_type=earnings` and `confidence=reported`. Session is `unknown` on 3,511 rows, `after_close` on 49, and `before_open` on 1. Prices run from 2000-01-03 through 2025-07-03.
+
+`data/sources/yahoo-earnings-2005-2025-with-calendar-details.csv` is the calendar before that ticker filter. The world-prices file above is the OHLC source.
+
+```bash
+doppler-research run --prices data/earnings/prices.csv --events data/earnings/events.csv --tickers data/earnings/tickers.csv --config config.kaggle.json --output outputs/earnings
+python scripts/holdout_decade.py
+```
+
+The first command is the expanding walk-forward. The second fits on earnings whose target window closed before 2015-01-01 and scores earnings with an as-of date from 2015-01-01 through 2024-12-31. It reads `outputs/earnings/event_features.csv` and `outputs/earnings/all_forecasts.csv`, so the walk-forward has to be run first. Its tables land in `outputs/earnings_decade_holdout/`. `outputs/` is gitignored; both runs rebuild it locally.
+
+These CSV copies are third-party market data, included so the two tests can be repeated. The MIT licence covers the software only.
 
 ## Input contracts
 
@@ -63,7 +84,7 @@ UTF-8 CSVs with ISO `YYYY-MM-DD` dates; blank templates are in [`data/templates`
   - Columns: `event_id,ticker,announcement_date,session,event_type,source_url,verified_at,confidence`.
   - `session` is `after_close`, `before_open`, `during_session` or `unknown`.
   - `confidence` is `verified`, `reported` or `unverified`. `verified` needs an `http(s)` advance-notice `source_url` and a `verified_at` date before the announcement. `unverified` events are never used.
-- **Tickers (optional):** `ticker,industry,country`. Used for the industry level of the comparable-event fallback. A blank industry becomes `unknown` and is never pooled.
+- **Tickers (optional):** `ticker,industry,country`, and `brand` when the price file has one. Industry is the comparable-event fallback. A blank industry becomes `unknown` and is never pooled. `brand` is only for matching news-file company names.
 
 Convert a NASDAQ-format download with `convert-nasdaq --input FILE --ticker AAPL --source "..." --adjustment split_adjusted --output FILE`. `package-data` writes the AAPL/other-company ZIPs described in [`data/packages`](data/packages). **Review your market-data and event-source redistribution rights before sharing populated files.** The MIT licence covers the software, not third-party data.
 

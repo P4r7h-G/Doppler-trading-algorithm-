@@ -84,10 +84,15 @@ def validate_events(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def validate_tickers(frame: pd.DataFrame) -> pd.DataFrame:
-    """Optional ticker metadata. Blank industry is stored as "unknown" and never pooled."""
+    """Optional ticker metadata. Blank industry is stored as "unknown" and never pooled.
+
+    ``brand`` is kept when the file has it, and may be blank. Name matching uses it;
+    the comparable-event fallback does not.
+    """
     _required(frame, ["ticker"], "tickers")
-    t = frame.reindex(columns=TICKER_COLUMNS).copy()
-    for col in TICKER_COLUMNS:
+    columns = list(TICKER_COLUMNS) + (["brand"] if "brand" in frame.columns else [])
+    t = frame.reindex(columns=columns).copy()
+    for col in columns:
         t[col] = t[col].astype("string").str.strip().fillna("")
     if t["ticker"].eq("").any():
         raise SchemaError("tickers.ticker: missing value")

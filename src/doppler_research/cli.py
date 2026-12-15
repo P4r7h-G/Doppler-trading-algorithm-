@@ -70,7 +70,13 @@ def convert_kaggle_files(prices_path: Path, events_path: Path, output: Path, sou
     prices, tickers, rejected_prices, price_summary = convert_world_prices(
         prices_path, source, adjustment, parse_mapping(price_columns))
     events, rejected_events, event_summary = convert_market_events(
-        events_path, sorted(prices["ticker"].unique()), parse_mapping(event_columns))
+        events_path, sorted(prices["ticker"].unique()), parse_mapping(event_columns), brands=tickers)
+    matched = set(events["ticker"])
+    price_summary["price_tickers_before_event_filter"] = int(prices["ticker"].nunique())
+    price_summary["price_tickers_dropped_without_events"] = int(prices["ticker"].nunique() - len(matched & set(prices["ticker"])))
+    prices = prices[prices["ticker"].isin(matched)].copy()
+    tickers = tickers[tickers["ticker"].isin(matched)].copy()
+    price_summary["tickers_kept"] = sorted(prices["ticker"].unique())
     output.mkdir(parents=True, exist_ok=True)
     out = prices.copy()
     out["date"] = out["date"].dt.strftime("%Y-%m-%d")

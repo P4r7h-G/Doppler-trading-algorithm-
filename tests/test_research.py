@@ -318,6 +318,52 @@ def test_kaggle_conversion(tmp_path):
     assert json.loads((tmp_path / "out2" / "conversion_manifest.json").read_text())["events"]["event_rows"] == 2
 
 
+def test_news_company_names_match_brands_and_collapse_same_day(tmp_path):
+    dates = pd.bdate_range("2024-01-02", periods=3)
+    rows = []
+    for ticker, brand in (("AAPL", "apple"), ("MSFT", "microsoft"), ("XOM", "exxon mobil"),
+                          ("JPM", "jpmorgan chase & co")):
+        for i, d in enumerate(dates):
+            rows.append({"Date": d.strftime("%Y-%m-%d") + " 00:00:00-05:00", "Open": 10.0 + i, "High": 11.0 + i,
+                         "Low": 9.0 + i, "Close": 10.5 + i, "Volume": 1000, "Brand_Name": brand, "Ticker": ticker,
+                         "Industry_Tag": "technology", "Country": "usa"})
+    prices_path = tmp_path / "prices.csv"
+    pd.DataFrame(rows).to_csv(prices_path, index=False)
+    events_path = tmp_path / "financial_news_events.csv"
+    pd.DataFrame({
+        "Date": ["2024-01-03", "2024-01-03", "2024-01-03", "2024-01-03", "2024-01-06"],
+        "Headline": ["Nikkei rises", "Apple again", "bank", "chip", "oil"],
+        "Source": ["Times of India", "Times of India", "Bloomberg", "Reuters", "FT"],
+        "Market_Event": ["Commodity Price Shock", "IPO Launch", "Interest Rate Change", "Geopolitical Event",
+                         "Stock Market Crash"],
+        "Market_Index": ["DAX", "DAX", "S&P 500", "KOSPI", "FTSE 100"],
+        "Index_Change_Percent": [3.52, 1.0, -0.2, 0.4, 0.1],
+        "Trading_Volume": [166.45, 10, 20, 30, 40],
+        "Sentiment": ["Positive", "Positive", "Neutral", "Negative", "Neutral"],
+        "Sector": ["Retail", "Retail", "Agriculture", "Media", "Technology"],
+        "Impact_Level": ["High", "Low", "Low", "Medium", "High"],
+        "Related_Company": ["Apple Inc.", "Apple Inc.", "JP Morgan Chase", "Samsung Electronics", "ExxonMobil"],
+        "News_Url": ["https://example.org/apple", "https://example.org/apple-2", "https://example.org/jpm", "",
+                     "https://example.org/xom"],
+    }).to_csv(events_path, index=False)
+    manifest = convert_kaggle_files(prices_path, events_path, tmp_path / "out", "kaggle test", "split_adjusted")
+    events = validate_events(pd.read_csv(tmp_path / "out" / "events.csv"))
+    assert list(events.ticker) == ["AAPL", "JPM", "XOM"]
+    assert list(events.event_type) == ["commodity_price_shock", "interest_rate_change", "stock_market_crash"]
+    assert list(events.session) == ["unknown", "unknown", "unknown"]
+    assert list(events.source_url) == ["https://example.org/apple", "https://example.org/jpm", "https://example.org/xom"]
+    assert "Index_Change_Percent" not in events.columns
+    assert manifest["events"]["rejected_by_reason"] == {"same_company_date": 1, "company_not_in_price_file": 1}
+    assert manifest["events"]["company_ticker_matches"] == {
+        "Apple Inc.": "AAPL", "JP Morgan Chase": "JPM", "ExxonMobil": "XOM"}
+    assert manifest["events"]["market_wide_expanded_to_all_tickers"] is False
+    prices = validate_prices(pd.read_csv(tmp_path / "out" / "prices.csv"))
+    assert set(prices.ticker) == {"AAPL", "JPM", "XOM"}
+    assert manifest["prices"]["price_tickers_dropped_without_events"] == 1
+    tickers = pd.read_csv(tmp_path / "out" / "tickers.csv")
+    assert set(tickers.brand) == {"apple", "jpmorgan chase & co", "exxon mobil"}
+
+
 def test_three_data_exports_keep_apple_separate(tmp_path):
     from zipfile import ZipFile
 

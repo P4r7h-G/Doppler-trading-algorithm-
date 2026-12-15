@@ -1,0 +1,55 @@
+ticker,industry,country,brand
+AAPL,technology,usa,apple
+ABNB,hospitality,usa,airbnb
+ADBE,technology,usa,adobe
+AEO,apparel,usa,american eagle outfitters
+AMD,technology,usa,amd
+AMZN,e-commerce,usa,amazon
+AXP,finance,usa,american express
+CL,consumer goods,usa,colgate palmolive
+CMG,food,usa,chipotle
+COIN,cryptocurrency,usa,coinbase
+COST,retail,usa,costco
+CRM,technology,usa,salesforce / slack
+CROX,footwear,usa,crocs
+CSCO,technology,usa,cisco
+DAL,aviation,usa,delta air lines
+DIS,entertainment,usa,the walt disney company
+FDX,logistics,usa,fedex
+FL,footwear,usa,foot locker
+GOOGL,technology,usa,google
+HD,retail,usa,the home depot
+HLT,hospitality,usa,hilton
+HMC,automotive,japan,honda
+HSY,food & beverage,usa,hershey company
+JNJ,healthcare,usa,johnson & johnson
+JPM,finance,usa,jpmorgan chase & co
+JWN,retail,usa,nordstrom
+KO,food & beverage,usa,the coca-cola company
+LOGI,technology,switzerland,logitech
+LUV,aviation,usa,southwest airlines
+MA,finance,usa,mastercard
+MAR,hospitality,usa,marriott
+MCD,food,usa,mcdonald's
+MMM,manufacturing,usa,3m
+MSFT,technology,usa,microsoft
+NFLX,entertainment,usa,netflix
+NKE,apparel,usa,nike
+NVDA,technology,usa,nvidia
+PG,consumer goods,usa,procter & gamble
+PHG,technology,netherlands,philips
+PINS,social media,usa,pinterest
+PTON,fitness,usa,peloton
+RBLX,gaming,usa,roblox
+SBUX,food & beverage,usa,starbucks
+SHOP,e-commerce,canada,shopify
+SPOT,music,usa,spotify
+SQ,financial services,usa,block
+TGT,retail,usa,target
+TM,automotive,japan,toyota
+TSLA,automotive,usa,tesla
+UBER,technology,usa,uber
+UL,consumer goods,netherlands,unilever
+V,finance,usa,visa
+ZI,technology,usa,zoominfo
+ZM,technology,usa,zoom video communications
