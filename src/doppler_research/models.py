@@ -7,13 +7,17 @@ from .spectral import FEATURES as DOPPLER
 
 STATE = ["rv20", "volume_z"]
 EVENT = ["log_prior_event_mean"]
+CALIBRATION = ["log_event_garch_ratio"]
 MODEL_FEATURES = {
     "state_only": STATE,
     "doppler_only": DOPPLER,
     "doppler_state": STATE + DOPPLER,
     "event_state": EVENT + STATE,
     "event_state_doppler": EVENT + STATE + DOPPLER,
+    "event_state_doppler_calibrated": EVENT + CALIBRATION + STATE + DOPPLER,
 }
+BASELINE_MODELS = ["garch", "historical_event_mean", "historical_event_median", "event_adjusted_garch"]
+ALL_MODELS = BASELINE_MODELS + list(MODEL_FEATURES)
 FLOOR = 1e-10
 
 

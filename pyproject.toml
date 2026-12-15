@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "doppler-garch-research"
-version = "0.2.0"
-description = "Point-in-time event volatility research with transparent spectral features and GARCH, for equities and sports exchange markets"
+version = "0.3.0"
+description = "Point-in-time stock event volatility research with transparent spectral features and GARCH"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"

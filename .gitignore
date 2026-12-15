@@ -9,4 +9,3 @@ dist/
 # Proprietary or licensed inputs and all run outputs stay local.
 private_data/
 outputs/
-examples/sports_synthetic/

@@ -1,0 +1,17 @@
+{
+  "min_train_events": 12,
+  "min_garch_returns": 120,
+  "garch_window_returns": 1000,
+  "min_comparable_events": 2,
+  "ridge_alpha": 10.0,
+  "horizons_sessions": [
+    2,
+    5
+  ],
+  "allow_reported_events": true,
+  "range_model": "event_state_doppler",
+  "min_interval_events": 20,
+  "bootstrap_replicates": 200,
+  "bootstrap_cluster": "calendar_week",
+  "seed": 17
+}

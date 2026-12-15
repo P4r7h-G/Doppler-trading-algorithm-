@@ -5,6 +5,7 @@ import pandas as pd
 
 PRICE_COLUMNS = ["ticker", "date", "open", "high", "low", "close", "volume", "adjustment", "source"]
 EVENT_COLUMNS = ["event_id", "ticker", "announcement_date", "session", "event_type", "source_url", "verified_at", "confidence"]
+TICKER_COLUMNS = ["ticker", "industry", "country"]
 SESSIONS = {"before_open", "after_close", "during_session", "unknown"}
 
 
@@ -80,3 +81,17 @@ def validate_events(frame: pd.DataFrame) -> pd.DataFrame:
     if (e["confidence"].eq("verified") & (~e["source_url"].str.startswith(("http://", "https://"), na=False))).any():
         raise SchemaError("verified events require a source URL")
     return e.sort_values(["announcement_date", "ticker", "event_id"]).reset_index(drop=True)
+
+
+def validate_tickers(frame: pd.DataFrame) -> pd.DataFrame:
+    """Optional ticker metadata. Blank industry is stored as "unknown" and never pooled."""
+    _required(frame, ["ticker"], "tickers")
+    t = frame.reindex(columns=TICKER_COLUMNS).copy()
+    for col in TICKER_COLUMNS:
+        t[col] = t[col].astype("string").str.strip().fillna("")
+    if t["ticker"].eq("").any():
+        raise SchemaError("tickers.ticker: missing value")
+    if t["ticker"].duplicated().any():
+        raise SchemaError("tickers: duplicate ticker")
+    t[["industry", "country"]] = t[["industry", "country"]].replace("", "unknown")
+    return t.sort_values("ticker").reset_index(drop=True)

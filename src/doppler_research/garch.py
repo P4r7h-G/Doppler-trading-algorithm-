@@ -18,6 +18,20 @@ class GarchFit:
     converged: bool
     observations: int
 
+    def horizon_variance(self, steps: int) -> float:
+        """Sum of the next ``steps`` conditional variances, in decimal units.
+
+        h_1 is the one-step forecast; h_k = omega + (alpha + beta) h_(k-1).
+        """
+        if steps < 1:
+            raise ValueError("horizon must be at least one session")
+        h = self.forecast_variance * 10000
+        total = 0.0
+        for _ in range(steps):
+            total += h
+            h = self.omega + (self.alpha + self.beta) * h
+        return total / 10000
+
 
 def conditional_variances(residuals: np.ndarray, omega: float, alpha: float, beta: float) -> np.ndarray:
     """h[t] = omega + alpha*e[t-1]^2 + beta*h[t-1]; h[0]=sample variance."""
