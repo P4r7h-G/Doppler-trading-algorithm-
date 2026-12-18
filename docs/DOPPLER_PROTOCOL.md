@@ -114,4 +114,12 @@ The 2005–2025 earnings panel, its expanding walk-forward, the 2015–2024 froz
 
 ## Deviations
 
-None yet.
+**2026-12-18, sealed-set price source (section 6).** The newest version of the Kaggle world-prices dataset is still version 400 (prices end 2025-07-03); requests for versions 401 and later return 404, and a forced download returns version 400. The section 6 source therefore has no prices for the sealed events. Substitute: daily split- and dividend-adjusted OHLCV from yfinance, which is the upstream source of the Kaggle file, for the same tickers, downloaded on 2026-12-18. Before any sealed row is scored, daily log returns from yfinance are compared with version 400 on the overlap from 2024-07-01 to 2025-07-03 and the agreement is reported. Earlier panel rows keep their version-400 features; new rows use yfinance prices only. Bars whose high or low misses the open/close by rounding (relative gap below 1e-6) are widened to cover them; any larger inconsistency drops the bar and is reported. This note is written after the Phase 1b gate and the Phase 2 to 4 results, and before any sealed row was built or scored.
+
+**Implementation details the protocol left open, fixed before the Monte Carlo run** (not deviations, recorded for transparency):
+- `jump`: the jump sign is random, ±1 with probability 1/2.
+- `osc`: stationary sd 0.02 per component of the complex process, started from its stationary law.
+- `vol`: each Ornstein–Uhlenbeck component of `log σ` has stationary sd 0.4; the level is `log 0.02`.
+- `garch`: 500 burn-in days, simulated in percent units at the panel medians (`omega_pct2` 0.184, `alpha` 0.091, `beta` 0.840).
+- Random numbers come from `default_rng([seed, scenario index, replicate])` and are shared across recent-window lengths; the path for recent length `n_r` has 60 baseline days and the change point at day 60.
+- F4 scores the events that are eligible under all four schedules, so every schedule is scored on the same rows.
