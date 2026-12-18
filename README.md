@@ -75,6 +75,23 @@ The first command is the expanding walk-forward. The second fits on earnings who
 
 These CSV copies are third-party market data, included so the two tests can be repeated. The MIT licence covers the software only.
 
+**Version 400 is missing most Friday bars from late 2023 onward** (AAPL has 246 days in 2023, 221 in 2024, and 92 in the first half of 2025, against 250, 252, and about 125). For earnings in that period a "2-session" window can span three real sessions, and spectral windows skip days.
+
+### Doppler estimator validation and direct-QLIKE test
+
+The pre-registered protocol is [`docs/DOPPLER_PROTOCOL.md`](docs/DOPPLER_PROTOCOL.md). After the walk-forward above:
+
+```bash
+python scripts/doppler_diagnostics.py   # every Doppler estimator on every event; histograms and J_t(s) plots
+python scripts/doppler_montecarlo.py    # recovery of known shifts and the pass gate (about 4 minutes on 12 cores)
+python scripts/doppler_qlike.py         # direct-QLIKE models, exponential HAR, Holm-adjusted contrasts
+python scripts/doppler_staleness.py     # refit schedules and EWMA recalibration, 2015-2024
+python scripts/doppler_sealed.py fetch  # yfinance prices for the post-2025-07-03 earnings; overlap check only
+python scripts/doppler_sealed.py run    # the sealed test; it refuses to run twice
+```
+
+Results land in `outputs/doppler_*`. `doppler_qlike.py` reads the gate from `outputs/doppler_montecarlo/gate.json` and fits a `δ` model only if a variant passed.
+
 ## Input contracts
 
 UTF-8 CSVs with ISO `YYYY-MM-DD` dates; blank templates are in [`data/templates`](data/templates).
