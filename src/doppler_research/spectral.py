@@ -40,6 +40,47 @@ def snapshot(returns: np.ndarray) -> dict[str, float]:
             "high_energy_share": float(recent[GRID >= 0.25].sum())}
 
 
+def _js(left: np.ndarray, right: np.ndarray) -> float:
+    mid = (left + right) / 2
+    def kl(source: np.ndarray) -> float:
+        return float(np.sum(np.where(source > 0, source * np.log(np.maximum(source, 1e-300) / np.maximum(mid, 1e-300)), 0.0)))
+    return 0.5 * (kl(left) + kl(right))
+
+
+def _warp_density(density: np.ndarray, scale: float) -> np.ndarray:
+    """Map ``p(f)`` to ``p(f / scale) / scale`` on the fixed frequency grid.
+
+    ``scale > 1`` compresses the baseline spectrum toward higher frequencies.
+    """
+    sampled = np.interp(GRID / scale, GRID, density, left=0.0, right=0.0) / scale
+    total = float(sampled.sum())
+    if total <= 1e-18:
+        return np.full(len(GRID), 1.0 / len(GRID))
+    return sampled / total
+
+
+def doppler_log_shift(returns: np.ndarray) -> float:
+    """Log frequency scale that best warps the 60-day spectrum onto the last 20 days.
+
+    This is the Doppler object: one scale ``s`` with ``log(s) > 0`` when recent
+    fluctuations are higher frequency than the baseline. A small penalty keeps an
+    unidentified scale at zero. It is not added to the default ridge feature list.
+    """
+    r = np.asarray(returns, dtype=float)
+    if len(r) < BASELINE + RECENT or not np.isfinite(r[-80:]).all():
+        raise ValueError("Doppler shift requires 80 finite daily log returns")
+    base, _ = _spectrum(r[-80:-20])
+    recent, _ = _spectrum(r[-20:])
+    scales = np.exp(np.linspace(-0.7, 0.7, 41))
+    best_scale, best_score = 1.0, np.inf
+    for scale in scales:
+        score = _js(recent, _warp_density(base, float(scale))) + 0.01 * float(np.log(scale) ** 2)
+        if score < best_score:
+            best_score = score
+            best_scale = float(scale)
+    return float(np.log(best_scale))
+
+
 def features(returns: np.ndarray) -> dict[str, float]:
     """Three consecutive causal snapshots give first and second differences."""
     r = np.asarray(returns, dtype=float)

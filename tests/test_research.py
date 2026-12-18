@@ -16,7 +16,7 @@ from doppler_research.pipeline import (Config, attach_comparables, build_event_p
 from doppler_research.schema import SchemaError, validate_events, validate_prices
 from doppler_research.scenarios import calibrated_price_intervals
 from doppler_research.scoring import score_forecasts
-from doppler_research.spectral import features, snapshot
+from doppler_research.spectral import doppler_log_shift, features, snapshot
 
 
 def synthetic_inputs(days: int = 500):
@@ -57,6 +57,16 @@ def test_spectrum_is_causal_and_signed():
     constant = snapshot(np.zeros(80))
     assert constant["js"] == pytest.approx(0)
     assert constant["centroid_log_ratio"] == pytest.approx(0)
+    assert doppler_log_shift(np.zeros(80)) == pytest.approx(0)
+
+
+def test_doppler_log_shift_tracks_a_frequency_scale():
+    slow = np.sin(2 * np.pi * 0.08 * np.arange(60))
+    fast = np.sin(2 * np.pi * 0.22 * np.arange(60))
+    recent_fast = np.sin(2 * np.pi * 0.20 * np.arange(20))
+    recent_slow = np.sin(2 * np.pi * 0.08 * np.arange(20))
+    assert doppler_log_shift(np.r_[slow, recent_fast]) > 0
+    assert doppler_log_shift(np.r_[fast, recent_slow]) < 0
 
 
 def test_garch_recursion_and_constraints():
