@@ -112,6 +112,33 @@ The 2005–2025 earnings panel, its expanding walk-forward, the 2015–2024 froz
 - 54 large companies, one event type.
 - No implied volatility.
 
+## Addendum 2026-12-19: mean-reversion terms (family F5, exploratory)
+
+Written after every result above, including the sealed set, and before any F5 model was fitted. All 2005–2025 data have been seen and the sealed set has been used, so F5 is exploratory and cannot confirm anything.
+
+**Question.** Did the earlier models lack mean reversion, so that pre-event features followed recent volatility too far and overfit?
+
+**Terms**, computed from returns through the as-of close:
+- `log_rv20 = log(mean r² over the last 20 returns)`.
+- `log_rv250 = log(mean r² over the last 250 returns)`, the stock's own long-run daily variance.
+- `mr_gap = log_rv20 - log_rv250`, how far recent volatility sits from that stock's norm.
+
+**Models.** All are fitted by direct QLIKE with `λ = 1` on training-standardized regressors.
+- `calibration_mr`: `B·exp(a + φ·mr_gap)`. `φ < 0` means `B` reverts too little; `φ > 0` means it reverts too much.
+- `ridge12_qlike`: `exp(a + zβ)` on the 12 original `event_state_doppler` regressors (`log_prior_event_mean`, `rv20`, `volume_z`, and the 9 spectral features), with no ticker dummies.
+- `event_mr`: `exp(a + zβ)` on `log_prior_event_mean`, `log_rv250`, `mr_gap`, and `volume_z`.
+- `event_mr_doppler`: `event_mr` plus the 9 spectral features.
+
+**Sample.** Expanding walk-forward, at least 50 training events, `comparable_level >= 0`, and at least 250 returns through the as-of. Every model is scored on the same rows.
+
+**Contrasts at h = 2 and 5, Holm within F5:**
+- `calibration_mr` vs `calibration`;
+- `event_mr` vs `ridge12_qlike`;
+- `event_mr_doppler` vs `event_mr`;
+- `event_mr` vs `calibration`.
+
+**Overfitting diagnostic, reported and not tested.** For each model, mean out-of-sample QLIKE minus the mean in-sample QLIKE of the fit that produced each forecast.
+
 ## Deviations
 
 **2026-12-18, sealed-set price source (section 6).** The newest version of the Kaggle world-prices dataset is still version 400 (prices end 2025-07-03); requests for versions 401 and later return 404, and a forced download returns version 400. The section 6 source therefore has no prices for the sealed events. Substitute: daily split- and dividend-adjusted OHLCV from yfinance, which is the upstream source of the Kaggle file, for the same tickers, downloaded on 2026-12-18. Before any sealed row is scored, daily log returns from yfinance are compared with version 400 on the overlap from 2024-07-01 to 2025-07-03 and the agreement is reported. Earlier panel rows keep their version-400 features; new rows use yfinance prices only. Bars whose high or low misses the open/close by rounding (relative gap below 1e-6) are widened to cover them; any larger inconsistency drops the bar and is reported. This note is written after the Phase 1b gate and the Phase 2 to 4 results, and before any sealed row was built or scored.
