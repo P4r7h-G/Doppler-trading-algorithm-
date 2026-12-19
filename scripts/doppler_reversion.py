@@ -48,11 +48,9 @@ PLAN = [(f"F5", model, bench, h) for h in HORIZONS for model, bench in
          ("event_mr_doppler", "event_mr"), ("event_mr", "calibration"))]
 
 
-def long_run_terms(panel: pd.DataFrame) -> pd.DataFrame:
-    cache = OUTPUT / "reversion_terms.csv"
-    if cache.exists():
+def long_run_terms(panel: pd.DataFrame, prices: pd.DataFrame, cache: Path | None = None) -> pd.DataFrame:
+    if cache is not None and cache.exists():
         return pd.read_csv(cache)
-    prices = pd.read_csv(PRICE_PATH, usecols=["ticker", "date", "close"], parse_dates=["date"])
     rows = []
     for rec, r in event_returns(panel, prices):
         short = float(np.mean(r[-SHORT_RUN:] ** 2))
@@ -61,8 +59,9 @@ def long_run_terms(panel: pd.DataFrame) -> pd.DataFrame:
                      "log_rv250": np.log(max(long, 1e-18)) if np.isfinite(long) else np.nan})
     terms = pd.DataFrame(rows)
     terms["mr_gap"] = terms["log_rv20"] - terms["log_rv250"]
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    terms.to_csv(cache, index=False)
+    if cache is not None:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        terms.to_csv(cache, index=False)
     return terms
 
 
@@ -107,22 +106,13 @@ def run_horizon(part: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     return pd.concat(pieces, ignore_index=True), info
 
 
-def main() -> None:
-    started = time.perf_counter()
-    gate = json.loads(GATE_PATH.read_text(encoding="utf-8"))
-    panel = pd.read_csv(PANEL_PATH, parse_dates=["asof_date", "window_end_date"])
-    terms = long_run_terms(panel)
-    frame = load_frame(gate).merge(terms, on="event_id", how="left", validate="many_to_one")
-    longs, info = [], {}
-    for horizon in HORIZONS:
-        part = frame[frame["horizon_sessions"] == horizon].reset_index(drop=True)
-        long, info[str(horizon)] = run_horizon(part)
-        longs.append(long)
-        print(f"h={horizon}: {info[str(horizon)]['scored_events']} events ({time.perf_counter() - started:.0f}s)",
-              flush=True)
-    long = pd.concat(longs, ignore_index=True)
+def finish_long(long: pd.DataFrame) -> pd.DataFrame:
     long["qlike"] = qlike_loss(long["forecast_variance"], long["realized_variance"])
     long["cluster"] = pd.to_datetime(long["asof_date"]).dt.to_period("W").astype(str)
+    return long
+
+
+def score_table(long: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for (h, model), p in long.groupby(["horizon_sessions", "model"], sort=False):
         f = p["forecast_variance"].to_numpy()
@@ -132,6 +122,27 @@ def main() -> None:
                      "overfit_gap": float(p["qlike"].mean() - p["in_sample_qlike"].mean()),
                      "mean_rv_over_forecast": float(np.mean(r / f))})
     scores = pd.DataFrame(rows)
+    b_gap = scores[scores["model"] == "B"].set_index("horizon_sessions")["overfit_gap"]
+    scores["overfit_gap_net_of_B"] = scores["overfit_gap"] - scores["horizon_sessions"].map(b_gap)
+    return scores
+
+
+def main() -> None:
+    started = time.perf_counter()
+    gate = json.loads(GATE_PATH.read_text(encoding="utf-8"))
+    panel = pd.read_csv(PANEL_PATH, parse_dates=["asof_date", "window_end_date"])
+    prices = pd.read_csv(PRICE_PATH, usecols=["ticker", "date", "close"], parse_dates=["date"])
+    terms = long_run_terms(panel, prices, OUTPUT / "reversion_terms.csv")
+    frame = load_frame(gate).merge(terms, on="event_id", how="left", validate="many_to_one")
+    longs, info = [], {}
+    for horizon in HORIZONS:
+        part = frame[frame["horizon_sessions"] == horizon].reset_index(drop=True)
+        long, info[str(horizon)] = run_horizon(part)
+        longs.append(long)
+        print(f"h={horizon}: {info[str(horizon)]['scored_events']} events ({time.perf_counter() - started:.0f}s)",
+              flush=True)
+    long = finish_long(pd.concat(longs, ignore_index=True))
+    scores = score_table(long)
     contrasts = run_contrasts(long, PLAN)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     long.to_csv(OUTPUT / "forecasts.csv", index=False)

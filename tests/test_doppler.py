@@ -1,7 +1,10 @@
 """Doppler scale, retransformation, and walk-forward leakage tests."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
+import pandas as pd
 import pytest
 
 from doppler_research.adjustment import (
@@ -38,6 +41,9 @@ from doppler_research.spectral import (
     taper_periodogram,
     whittle_setup,
 )
+from doppler_research.earnings_calendar import calendar_events
+
+DATA = Path(__file__).resolve().parents[1] / "data"
 
 
 def _oracle_ridge(train_x, train_y, test_x, alpha, train_tickers=None, test_ticker=None):
@@ -338,3 +344,15 @@ def test_qlike_fit_meets_its_first_order_condition_and_beats_nearby_points():
     stronger = fit_qlike_offset(np.log(base), x, realized, 1000.0)
     assert abs(stronger.coef[0]) < abs(fit.coef[0])
     assert stronger.train_mean_ratio == pytest.approx(1.0, abs=1e-8)
+
+
+def test_calendar_conversion_reproduces_earnings_events():
+    calendar = pd.read_csv(DATA / "sources" / "yahoo-earnings-2005-2025-with-calendar-details.csv")
+    old = pd.read_csv(DATA / "earnings" / "events.csv")
+    rebuilt = calendar_events(calendar, old["ticker"].unique())
+    key = ["ticker", "announcement_date", "session"]
+    assert len(rebuilt) == len(old)
+    pd.testing.assert_frame_equal(rebuilt[key].sort_values(key).reset_index(drop=True),
+                                  old[key].sort_values(key).reset_index(drop=True))
+    reported = calendar_events(calendar, old["ticker"].unique(), require_reported=True)
+    assert len(reported) == len(old) - 1

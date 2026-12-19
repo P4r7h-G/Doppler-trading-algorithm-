@@ -70,26 +70,30 @@ def windows_ca_bundle() -> Path:
     return path
 
 
-def fetch() -> None:
-    import yfinance as yf
+def yfinance_session():
     from curl_cffi import requests as curl_requests
 
-    session = curl_requests.Session(impersonate="chrome", verify=str(windows_ca_bundle()))
-    tickers = pd.read_csv(TICKERS)["ticker"].astype(str).tolist()
-    frames, missing = [], []
-    for ticker in tickers:
-        raw = yf.download(ticker, start="2000-01-01", end="2026-12-19", auto_adjust=True, progress=False,
-                          actions=False, threads=False, session=session)
-        if raw is None or raw.empty:
-            missing.append(ticker)
-            continue
-        if isinstance(raw.columns, pd.MultiIndex):
-            raw.columns = raw.columns.get_level_values(0)
-        frames.append(pd.DataFrame({"ticker": ticker, "date": pd.to_datetime(raw.index).tz_localize(None).normalize(),
-                                    "open": raw["Open"].to_numpy(), "high": raw["High"].to_numpy(),
-                                    "low": raw["Low"].to_numpy(), "close": raw["Close"].to_numpy(),
-                                    "volume": raw["Volume"].to_numpy()}))
-    prices = pd.concat(frames, ignore_index=True).dropna(subset=["open", "high", "low", "close", "volume"])
+    return curl_requests.Session(impersonate="chrome", verify=str(windows_ca_bundle()))
+
+
+def download_one(ticker: str, session, end: str = "2026-12-19") -> pd.DataFrame | None:
+    import yfinance as yf
+
+    raw = yf.download(ticker, start="2000-01-01", end=end, auto_adjust=True, progress=False,
+                      actions=False, threads=False, session=session)
+    if raw is None or raw.empty:
+        return None
+    if isinstance(raw.columns, pd.MultiIndex):
+        raw.columns = raw.columns.get_level_values(0)
+    return pd.DataFrame({"ticker": ticker, "date": pd.to_datetime(raw.index).tz_localize(None).normalize(),
+                         "open": raw["Open"].to_numpy(), "high": raw["High"].to_numpy(),
+                         "low": raw["Low"].to_numpy(), "close": raw["Close"].to_numpy(),
+                         "volume": raw["Volume"].to_numpy()})
+
+
+def clean_prices(raw: pd.DataFrame, source: str) -> tuple[pd.DataFrame, dict]:
+    """Rules of the 2026-12-18 deviation note: rounding misses below 1e-6 are widened, others dropped."""
+    prices = raw.dropna(subset=["open", "high", "low", "close", "volume"]).copy()
     bad = (prices[["open", "high", "low", "close"]] <= 0).any(axis=1) | (prices["volume"] < 0)
     top = prices[["open", "close"]].max(axis=1)
     bottom = prices[["open", "close"]].min(axis=1)
@@ -102,12 +106,34 @@ def fetch() -> None:
     dropped = prices[broken]
     prices = prices[~broken].drop_duplicates(["ticker", "date"]).sort_values(["ticker", "date"])
     prices["adjustment"] = "split_adjusted"
-    prices["source"] = SOURCE
+    prices["source"] = source
+    return prices, {"rows_missing_values": int(len(raw) - len(raw.dropna(subset=["open", "high", "low", "close",
+                                                                                   "volume"]))),
+                    "bars_widened_for_rounding": int(rounding.sum()), "bars_dropped": int(len(dropped))}
+
+
+def download_prices(tickers: list[str], source: str) -> tuple[pd.DataFrame, list[str], dict]:
+    session = yfinance_session()
+    frames, missing = [], []
+    for ticker in tickers:
+        frame = download_one(ticker, session)
+        if frame is None:
+            missing.append(ticker)
+        else:
+            frames.append(frame)
+    prices, report = clean_prices(pd.concat(frames, ignore_index=True), source)
+    return prices, missing, report
+
+
+def fetch() -> None:
+    tickers = pd.read_csv(TICKERS)["ticker"].astype(str).tolist()
+    prices, missing, cleaning = download_prices(tickers, SOURCE)
     PRIVATE.mkdir(parents=True, exist_ok=True)
     prices.to_csv(NEW_PRICES, index=False)
     overlap = compare_with_v400(prices)
     report = {"tickers_requested": len(tickers), "tickers_missing": missing, "rows": int(len(prices)),
-              "bars_widened_for_rounding": int(rounding.sum()), "bars_dropped": int(len(dropped)),
+              "bars_widened_for_rounding": cleaning["bars_widened_for_rounding"],
+              "bars_dropped": cleaning["bars_dropped"],
               "date_max": str(prices["date"].max().date()), "overlap": overlap}
     OUTPUT.mkdir(parents=True, exist_ok=True)
     (OUTPUT / "fetch_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
