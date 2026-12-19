@@ -139,6 +139,55 @@ Written after every result above, including the sealed set, and before any F5 mo
 
 **Overfitting diagnostic, reported and not tested.** For each model, mean out-of-sample QLIKE minus the mean in-sample QLIKE of the fit that produced each forecast.
 
+## Addendum 2026-12-19b: new-company confirmation (family C1)
+
+Written after the F5 results and before any price for a new company was downloaded or any new-company event was inspected. F5 was exploratory because every one of the 54 tickers had been seen. C1 reruns the F5 comparisons once on companies the project has never used. It is the only confirmatory test of F5.
+
+**Universe.**
+- Source: the current Wikipedia table "List of S&P 500 companies" (`Symbol`, `Security`, `GICS Sector`, `CIK`), saved with its retrieval date and SHA-256 hash. A `.` in a symbol becomes `-`, which is the calendar and yfinance convention.
+- Excluded: every company (by `CIK`) that has any symbol among the 54 existing tickers. This also removes other share classes such as GOOG.
+- One share class per company: the alphabetically first symbol within a `CIK`.
+- Eligible: at least 20 rows in `data/sources/yahoo-earnings-2005-2025-with-calendar-details.csv` with non-missing `reported_eps` and `announcement_date` from 2005-01-01 through 2025-12-31.
+- Draw: sort the eligible symbols alphabetically and permute them with `numpy.random.default_rng(20261219).permutation`. Take symbols in that order until 100 have usable prices. Skipped symbols are reported and never revisited.
+- Usable prices: at least 500 daily bars left after cleaning.
+- Industry: the lower-cased GICS sector. Country: `usa`.
+- Caveat: these are current constituents, so the sample is biased toward companies that survived and grew. The bias affects both sides of every contrast.
+
+**Events.** The same conversion that produced `data/earnings/events.csv`:
+- keep calendar rows with non-missing `reported_eps` dated 2005-01-01 to 2025-12-31;
+- drop duplicate `(ticker, announcement_date)` rows, keeping the first;
+- `session` comes from the calendar's `session` column, otherwise `unknown`;
+- `event_type = earnings`, `confidence = reported`, `source_url` from the calendar, `verified_at` blank;
+- `event_id = NEWCO-{ticker}-{date}`.
+
+Before any new-company row is built, the conversion is applied to the 54 existing tickers and must reproduce `data/earnings/events.csv` on ticker, date, and session.
+
+**Prices.** yfinance auto-adjusted daily OHLCV from 2000-01-01, downloaded on or after 2026-12-19, cleaned with the rules of the 2026-12-18 deviation note. The panel is built by `build_event_panel` with `config.kaggle.json`, using new-company events and prices only. Comparables (ticker, then sector, then all) therefore come from new companies only.
+
+**Models and sample.** Identical to F5:
+- the models `B`, `calibration`, `calibration_mr`, `ridge12_qlike`, `event_mr`, `event_mr_doppler`;
+- direct QLIKE with `λ = 1` on training-standardized regressors;
+- expanding walk-forward within the new companies;
+- at least 50 training events, `comparable_level >= 0`, and at least 250 returns through the as-of;
+- every model scored on the same rows.
+
+**Family C1.** Eight contrasts, QLIKE(model) minus QLIKE(benchmark). The bootstrap is week-clustered with 1,000 replicates and seed 17. p-values are two-sided, with Holm adjustment across all eight.
+
+| Contrast | Horizon | Sign seen in F5 |
+| --- | --- | --- |
+| `event_mr` vs `calibration` (**primary**) | 2 | negative |
+| `event_mr` vs `calibration` | 5 | negative |
+| `calibration` vs `B` | 2, 5 | negative |
+| `event_mr` vs `ridge12_qlike` | 2, 5 | negative |
+| `event_mr_doppler` vs `event_mr` | 2, 5 | positive (no gain) |
+
+A contrast is **confirmed** if its Holm-adjusted p-value is below 0.05 and the sign of its mean difference matches the F5 sign. For the last row, a confirmed result means the Doppler features make forecasts significantly worse. A non-significant result there is reported as no evidence that they help. Everything is reported, and `run` executes once.
+
+**Reported, not tested:**
+- the overfitting gap: mean out-of-sample QLIKE minus mean in-sample QLIKE, also shown net of `B`'s gap;
+- `mean(RV/forecast)`;
+- the unstandardized slopes on `mr_gap`.
+
 ## Deviations
 
 **2026-12-18, sealed-set price source (section 6).** The newest version of the Kaggle world-prices dataset is still version 400 (prices end 2025-07-03); requests for versions 401 and later return 404, and a forced download returns version 400. The section 6 source therefore has no prices for the sealed events. Substitute: daily split- and dividend-adjusted OHLCV from yfinance, which is the upstream source of the Kaggle file, for the same tickers, downloaded on 2026-12-18. Before any sealed row is scored, daily log returns from yfinance are compared with version 400 on the overlap from 2024-07-01 to 2025-07-03 and the agreement is reported. Earlier panel rows keep their version-400 features; new rows use yfinance prices only. Bars whose high or low misses the open/close by rounding (relative gap below 1e-6) are widened to cover them; any larger inconsistency drops the bar and is reported. This note is written after the Phase 1b gate and the Phase 2 to 4 results, and before any sealed row was built or scored.
