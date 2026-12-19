@@ -88,6 +88,7 @@ python scripts/doppler_qlike.py         # direct-QLIKE models, exponential HAR, 
 python scripts/doppler_staleness.py     # refit schedules and EWMA recalibration, 2015-2024
 python scripts/doppler_sealed.py fetch  # yfinance prices for the post-2025-07-03 earnings; overlap check only
 python scripts/doppler_sealed.py run    # the sealed test; it refuses to run twice
+python scripts/doppler_reversion.py     # exploratory F5: long-run level and mean-reversion gap, with overfitting gaps
 ```
 
 Results land in `outputs/doppler_*`. `doppler_qlike.py` reads the gate from `outputs/doppler_montecarlo/gate.json` and fits a `δ` model only if a variant passed.
