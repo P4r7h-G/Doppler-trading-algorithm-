@@ -194,6 +194,12 @@ A contrast is **confirmed** if its Holm-adjusted p-value is below 0.05 and the s
 
 **2026-12-19, C1 universe (addendum 2026-12-19b).** Block, Inc. now trades as `XYZ`. It was `SQ`, one of the 54 existing tickers. The CIK exclusion only finds companies through a current symbol, so it missed this rename. `XYZ` is therefore excluded as an existing company. This was found after `select` (snapshot SHA-256 `b7e0b298…2e22`, 445 eligible) and before any new-company price was downloaded. `XYZ` sits at draw position 123, so the sample changes only if 23 or more earlier candidates are skipped. A name check found no other renamed existing company.
 
+**2026-12-19, C1 events (addendum 2026-12-19b).** The addendum asks for two things that conflict:
+- keep only calendar rows with a reported EPS;
+- reproduce `data/earnings/events.csv` exactly.
+
+The existing file was built without the EPS filter. It keeps one scheduled row with no reported EPS (FL, 2025-12-03), so the filtered conversion rebuilds 3,560 of its 3,561 events, and the pre-download check failed. Event rows now follow the existing file and do not require a reported EPS. The check then has to pass. Eligibility (at least 20 rows with reported EPS) is unchanged, so the draw is unchanged. This was found by the check, before any new-company price was downloaded.
+
 **Implementation details the protocol left open, fixed before the Monte Carlo run** (not deviations, recorded for transparency):
 - `jump`: the jump sign is random, ±1 with probability 1/2.
 - `osc`: stationary sd 0.02 per component of the complex process, started from its stationary law.
